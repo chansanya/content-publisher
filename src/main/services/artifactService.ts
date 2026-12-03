@@ -39,9 +39,9 @@ function toPosix(p: string): string {
   return p.split(path.sep).join('/')
 }
 
-/** 默认忽略规则 + 用户 .ftpignore 内容 */
-export function buildIgnore(userRules: string | null): Ignore {
-  const ig = ignoreFactory().add([...DEFAULT_IGNORE_RULES])
+/** 内置默认规则 + 界面配置的忽略规则 + 用户 .ftpignore 内容 */
+export function buildIgnore(userRules: string | null, extraRules: readonly string[] = []): Ignore {
+  const ig = ignoreFactory().add([...DEFAULT_IGNORE_RULES, ...extraRules])
   if (userRules) ig.add(userRules)
   return ig
 }
@@ -69,8 +69,8 @@ export async function scanDirectory(root: string, ig: Ignore): Promise<ManifestF
   return out
 }
 
-/** 文件夹输入：读取文件夹内 .ftpignore（可选）后扫描 */
-export async function collectFromDirectory(dir: string): Promise<ManifestFile[]> {
+/** 文件夹输入：读取文件夹内 .ftpignore（可选），叠加界面忽略规则后扫描 */
+export async function collectFromDirectory(dir: string, extraRules: readonly string[] = []): Promise<ManifestFile[]> {
   const ignoreFile = path.join(dir, '.ftpignore')
   let userRules: string | null = null
   try {
@@ -78,7 +78,7 @@ export async function collectFromDirectory(dir: string): Promise<ManifestFile[]>
   } catch {
     // .ftpignore 是可选文件
   }
-  return scanDirectory(dir, buildIgnore(userRules))
+  return scanDirectory(dir, buildIgnore(userRules, extraRules))
 }
 
 /** ZIP 路径安全校验：拒绝绝对路径、盘符、空字节与 `..` 越界（Zip Slip） */
@@ -95,7 +95,8 @@ export function isUnsafeZipPath(rawName: string): boolean {
 export function normalizeZip(
   zipPath: string,
   targetDir: string,
-  replacements?: ReplacementConfig | null
+  replacements?: ReplacementConfig | null,
+  ignoreRules: readonly string[] = []
 ): { files: ManifestFile[]; strippedTopDir?: string; replacements: ReplacementStats } {
   let zip: AdmZip
   try {
@@ -104,9 +105,21 @@ export function normalizeZip(
     throw new ServiceError('ARTIFACT_ZIP_CORRUPT', 'ZIP 文件损坏或无法读取', zipPath)
   }
 
-  const entries = zip.getEntries().filter((e) => !e.isDirectory)
+  const allEntries = zip.getEntries().filter((e) => !e.isDirectory)
+  // 先校验路径安全：不可信 entryName 不能进入忽略匹配
+  for (const entry of allEntries) {
+    if (isUnsafeZipPath(entry.entryName)) {
+      throw new ServiceError('ARTIFACT_ZIP_UNSAFE', 'ZIP 包含不安全路径，已拒绝', entry.entryName)
+    }
+  }
+  const zipIgnore = buildIgnore(null, ignoreRules)
+  const entries = allEntries.filter((e) => !zipIgnore.ignores(e.entryName.replace(/\\/g, '/').replace(/^\.\//, '')))
   if (entries.length === 0) {
-    throw new ServiceError('ARTIFACT_EMPTY', 'ZIP 中没有任何可发布文件', zipPath)
+    throw new ServiceError(
+      'ARTIFACT_EMPTY',
+      allEntries.length > 0 ? 'ZIP 内容已被忽略规则全部过滤，请检查发布忽略规则' : 'ZIP 中没有任何可发布文件',
+      zipPath
+    )
   }
   if (entries.length > MAX_ZIP_FILES) {
     throw new ServiceError('ARTIFACT_ZIP_TOO_LARGE', `ZIP 文件数量超过限制: ${entries.length}`)
@@ -114,9 +127,6 @@ export function normalizeZip(
   let totalBytes = 0
   const names = new Set<string>()
   for (const entry of entries) {
-    if (isUnsafeZipPath(entry.entryName)) {
-      throw new ServiceError('ARTIFACT_ZIP_UNSAFE', `ZIP 包含不安全路径，已拒绝`, entry.entryName)
-    }
     if (entry.header.size > MAX_ZIP_ENTRY_BYTES) {
       throw new ServiceError('ARTIFACT_ZIP_TOO_LARGE', 'ZIP 包含过大的单个文件', entry.entryName)
     }
@@ -169,9 +179,10 @@ export function normalizeZip(
 export async function normalizeDirectory(
   sourceDir: string,
   targetDir: string,
-  replacements?: ReplacementConfig | null
+  replacements?: ReplacementConfig | null,
+  ignoreRules: readonly string[] = []
 ): Promise<{ files: ManifestFile[]; replacements: ReplacementStats }> {
-  const files = await collectFromDirectory(sourceDir)
+  const files = await collectFromDirectory(sourceDir, ignoreRules)
   if (files.length === 0) {
     throw new ServiceError('ARTIFACT_EMPTY', '文件夹中没有可发布文件', sourceDir)
   }

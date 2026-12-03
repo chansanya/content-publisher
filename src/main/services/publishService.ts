@@ -20,12 +20,11 @@ import type { FtpClientLike } from './ftpService'
 import { connectClient, createFtpClient } from './ftpService'
 import {
   archiveArtifact,
-  buildIgnore,
+  collectFromDirectory,
   makeTempDir,
   normalizeDirectory,
   normalizeZip,
   removeDir,
-  scanDirectory,
   verifyArtifact
 } from './artifactService'
 import { ProgressTracker } from './progressTracker'
@@ -134,12 +133,15 @@ export class PublishService {
     let sourceName: string
     let replacementStats: ReplacementStats = { files: 0, count: 0, hits: [] }
     try {
+      // 忽略规则对 ZIP / 文件夹 / 本地代理三种来源统一生效
+      const rules = await loadReplacements(this.deps.dataDir())
+      const ignoreRules = rules?.ignore ?? []
       if (isProxy) {
         proxyRoot = path.join(this.deps.dataDir(), '.web')
         if (!existsSync(proxyRoot) || !statSync(proxyRoot).isDirectory()) {
           throw new ServiceError('INPUT_INVALID', '本地代理目录不存在，请先在本地代理页应用版本', proxyRoot)
         }
-        files = await scanDirectory(proxyRoot, buildIgnore(null))
+        files = await collectFromDirectory(proxyRoot, ignoreRules)
         if (files.length === 0) {
           throw new ServiceError('ARTIFACT_EMPTY', '本地代理目录中没有可发布内容', proxyRoot)
         }
@@ -151,12 +153,11 @@ export class PublishService {
         }
         sourceName = '本地代理'
       } else {
-        const replacements = await loadReplacements(this.deps.dataDir())
         if (input.type === 'directory') {
           if (!existsSync(sourcePath) || !statSync(sourcePath).isDirectory()) {
             throw new ServiceError('INPUT_INVALID', '仅支持有效的文件夹', sourcePath)
           }
-          const normalized = await normalizeDirectory(sourcePath, tempDir!, replacements)
+          const normalized = await normalizeDirectory(sourcePath, tempDir!, rules, ignoreRules)
           files = normalized.files
           replacementStats = normalized.replacements
           sourceName = path.basename(sourcePath) || sourcePath
@@ -164,7 +165,7 @@ export class PublishService {
           if (!sourcePath.toLowerCase().endsWith('.zip') || !existsSync(sourcePath) || !statSync(sourcePath).isFile()) {
             throw new ServiceError('INPUT_INVALID', '仅支持有效的 .zip 文件', sourcePath)
           }
-          const normalized = normalizeZip(sourcePath, tempDir!, replacements)
+          const normalized = normalizeZip(sourcePath, tempDir!, rules, ignoreRules)
           files = normalized.files
           strippedTopDir = normalized.strippedTopDir
           replacementStats = normalized.replacements

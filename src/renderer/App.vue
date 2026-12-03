@@ -30,8 +30,8 @@ const HEADS: Record<PageName, { eyebrow: string; title: string }> = {
     title: '本地发布'
   },
   replacements: {
-    eyebrow: 'Replacements',
-    title: '替换规则'
+    eyebrow: 'Publish Rules',
+    title: '发布规则'
   },
   records: {
     eyebrow: 'Records',

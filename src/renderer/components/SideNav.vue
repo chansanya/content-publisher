@@ -11,7 +11,7 @@ const connection = useConnectionStore()
 
 const items: { key: PageName; label: string; icon: typeof CloudUpload; requiresConnection?: boolean }[] = [
   { key: 'publish', label: '本地发布', icon: CloudUpload },
-  { key: 'replacements', label: '替换规则', icon: Replace },
+  { key: 'replacements', label: '发布规则', icon: Replace },
   { key: 'remote', label: '远程文件', icon: FolderTree, requiresConnection: true },
   { key: 'records', label: '发布记录', icon: History },
   { key: 'proxy', label: '本地代理', icon: Globe2 },

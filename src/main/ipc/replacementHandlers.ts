@@ -20,8 +20,13 @@ export function registerReplacementHandlers(): void {
     IPC_CHANNELS.ReplacementsSave,
     async (_event, payload: unknown): Promise<ApiResult<null>> => {
       const config = payload as Partial<ReplacementConfig> | null
-      if (!config || !Array.isArray(config.global) || !Array.isArray(config.files)) {
-        return { ok: false, error: new ServiceError('PARAM_INVALID', '替换规则结构非法').appError }
+      if (
+        !config ||
+        !Array.isArray(config.global) ||
+        !Array.isArray(config.files) ||
+        (config.ignore !== undefined && !Array.isArray(config.ignore))
+      ) {
+        return { ok: false, error: new ServiceError('PARAM_INVALID', '发布规则结构非法').appError }
       }
       try {
         saveReplacements(resolveDataDir(), config as ReplacementConfig)

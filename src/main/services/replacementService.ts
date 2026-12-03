@@ -25,8 +25,21 @@ export function isTextPath(relPath: string): boolean {
   return TEXT_EXTENSIONS.has(path.posix.extname(relPath).slice(1).toLowerCase())
 }
 
-/** 统一校验：from 非空、文件路径必须是安全相对路径 */
+/** 忽略规则：非空，且必须是相对发布根的锚定模式 */
+function validateIgnorePattern(raw: string, index: number): void {
+  const pattern = raw.trim().replace(/\\/g, '/')
+  const body = pattern.startsWith('!') ? pattern.slice(1) : pattern
+  if (body === '') {
+    throw new ServiceError('REPLACEMENT_CONFIG_INVALID', `忽略规则第 ${index + 1} 条不能为空`)
+  }
+  if (body.startsWith('/') || /^[A-Za-z]:/.test(body) || body.split('/').includes('..')) {
+    throw new ServiceError('REPLACEMENT_CONFIG_INVALID', `忽略规则第 ${index + 1} 条必须是发布根内的相对路径: ${raw}`)
+  }
+}
+
+/** 统一校验：from 非空、文件路径必须是安全相对路径、忽略规则合法 */
 export function validateReplacementConfig(config: ReplacementConfig): void {
+  ;(Array.isArray(config.ignore) ? config.ignore : []).forEach((pattern, i) => validateIgnorePattern(pattern, i))
   config.global.forEach((rule, i) => {
     if (rule.from.trim() === '') {
       throw new ServiceError('REPLACEMENT_CONFIG_INVALID', `全局规则第 ${i + 1} 条的查找内容不能为空`)
@@ -49,6 +62,11 @@ export function validateReplacementConfig(config: ReplacementConfig): void {
 export function saveReplacements(dataDir: string, config: ReplacementConfig): string {
   validateReplacementConfig(config)
   const normalized: ReplacementConfig = {
+    ignore: [
+      ...new Set(
+        (Array.isArray(config.ignore) ? config.ignore : []).map((pattern) => pattern.trim().replace(/\\/g, '/'))
+      )
+    ].filter((pattern) => pattern !== ''),
     global: config.global.map((rule) => ({ from: rule.from, to: rule.to })),
     files: config.files
       .map((file) => ({
@@ -85,6 +103,9 @@ export async function loadReplacements(dataDir: string): Promise<ReplacementConf
     return { from: typeof item.from === 'string' ? item.from : '', to: typeof item.to === 'string' ? item.to : '' }
   }
   const config: ReplacementConfig = {
+    ignore: (Array.isArray(root.ignore) ? root.ignore : []).filter(
+      (item): item is string => typeof item === 'string'
+    ),
     global: (Array.isArray(root.global) ? root.global : []).map(rule),
     files: (Array.isArray(root.files) ? root.files : []).map((raw) => {
       const item = raw as Partial<FileReplacement>

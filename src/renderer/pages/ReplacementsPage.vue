@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { ArrowRight, FileCode2, FolderOpen, Plus, Replace, RotateCcw, Save, Trash2 } from 'lucide-vue-next'
+import { ArrowRight, FileCode2, Filter, FolderOpen, Plus, Replace, RotateCcw, Save, Trash2 } from 'lucide-vue-next'
 import type { ReplacementConfig, ReplacementRule } from '@shared/types'
 import { useLogsStore } from '@renderer/stores/logs'
 
@@ -17,6 +17,7 @@ const saving = ref(false)
 const dirty = ref(false)
 const globalRows = ref<ReplacementRule[]>([])
 const fileRows = ref<FileRow[]>([])
+const ignoreRows = ref<{ pattern: string }[]>([])
 
 function markDirty(): void {
   dirty.value = true
@@ -29,6 +30,11 @@ function addGlobalRow(): void {
 
 function addFileRow(): void {
   fileRows.value.push({ path: '', from: '', to: '' })
+  dirty.value = true
+}
+
+function addIgnoreRow(): void {
+  ignoreRows.value.push({ pattern: '' })
   dirty.value = true
 }
 
@@ -49,6 +55,7 @@ async function load(): Promise<void> {
     fileRows.value = res.data
       ? res.data.files.flatMap((file) => file.rules.map((rule) => ({ path: file.path, from: rule.from, to: rule.to })))
       : []
+    ignoreRows.value = res.data ? res.data.ignore.map((pattern) => ({ pattern })) : []
     dirty.value = false
   } finally {
     loading.value = false
@@ -79,6 +86,7 @@ async function save(): Promise<void> {
       grouped.set(rel, rules)
     }
     const config: ReplacementConfig = {
+      ignore: ignoreRows.value.map((row) => row.pattern.trim()).filter((pattern) => pattern !== ''),
       global: globalRows.value
         .filter((row) => row.from.trim() !== '')
         .map((row) => ({ from: row.from, to: row.to })),
@@ -89,8 +97,12 @@ async function save(): Promise<void> {
       ElMessage.error(res.error.message)
       return
     }
-    ElMessage.success('替换规则已保存')
-    logs.log('success', 'publish', `替换规则已更新 · 全局 ${config.global.length} 条 · 指定文件 ${config.files.length} 个`)
+    ElMessage.success('发布规则已保存')
+    logs.log(
+      'success',
+      'publish',
+      `发布规则已更新 · 忽略 ${config.ignore.length} 条 · 全局替换 ${config.global.length} 条 · 指定文件 ${config.files.length} 个`
+    )
     dirty.value = false
   } finally {
     saving.value = false
@@ -111,10 +123,36 @@ onMounted(load)
       type="info"
       :closable="false"
       show-icon
-      title="规则在发布准备阶段生效：解压 ZIP / 复制文件夹内容时，对文本文件执行替换后再打包上传"
-      description="仅 html / css / js / php / json / svg 等文本类型生效，图片、字体等二进制文件原样保留。"
+      title="规则在发布准备阶段生效：解压 ZIP、复制文件夹或扫描本地代理目录时，先按忽略规则过滤，再对文本文件执行替换"
+      description="忽略规则语法与 .gitignore 一致，三种发布来源统一生效；替换仅对 html / css / js / php / json / svg 等文本类型生效。"
       style="margin-bottom: 18px"
     />
+
+    <section class="fp-card">
+      <div class="fp-card-title">
+        <Filter :size="16" />
+        发布忽略规则
+      </div>
+      <p class="section-desc">
+        命中的文件与目录不进入发布包。语法同 .gitignore：<span class="mono">*.zip</span> 忽略压缩包，
+        <span class="mono">.openai/</span>、<span class="mono">.viet/</span>、<span class="mono">.git/</span> 忽略目录。
+        内置规则已默认忽略 node_modules、.git 与系统临时文件。
+      </p>
+
+      <div v-if="ignoreRows.length === 0" class="empty-hint">暂无忽略规则，点击下方按钮新增</div>
+      <div v-for="(row, index) in ignoreRows" :key="index" class="rule-row">
+        <el-input v-model="row.pattern" placeholder="忽略模式，如 *.zip 或 .openai/" @input="markDirty" />
+        <el-tooltip content="删除此忽略规则" placement="top">
+          <el-button text type="danger" @click="removeRow(ignoreRows, index)">
+            <template #icon><Trash2 :size="15" /></template>
+          </el-button>
+        </el-tooltip>
+      </div>
+      <el-button size="small" class="add-btn" @click="addIgnoreRow">
+        <template #icon><Plus :size="14" /></template>
+        新增忽略规则
+      </el-button>
+    </section>
 
     <section class="fp-card">
       <div class="fp-card-title">

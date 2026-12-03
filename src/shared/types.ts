@@ -168,6 +168,8 @@ export interface ReplacementConfig {
   global: ReplacementRule[]
   /** 按发布根相对路径精确匹配的附加规则 */
   files: FileReplacement[]
+  /** 发布时忽略的路径，语法同 .gitignore；对 ZIP、文件夹、本地代理三种来源统一生效 */
+  ignore: string[]
 }
 
 export interface PrepareSummary {
